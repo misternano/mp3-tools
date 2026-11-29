@@ -2,30 +2,31 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Download, GripVertical, Layers, Music, Square, Trash2 } from "lucide-react";
 import { Button } from "../components/Button";
 import { Dropzone } from "../components/Dropzone";
+import { CLEAN_HELP, QualityPicker, Toggle, inputClass, labelClass, type QualityChoice } from "../components/Fields";
 import { Panel } from "../components/Panel";
 import { Progress } from "../components/Progress";
-import { SettingsFields, inputClass, labelClass } from "../components/SettingsFields";
-import { DEFAULT_SETTINGS, decodeFile, probeDuration, stitch, type EncodeSettings, type Transition } from "../lib/audio";
-import { CancelledError, downloadBlob, encodeMp3, type EncodeJob } from "../lib/encode";
+import { probeDuration } from "../lib/audio";
+import { CancelledError, downloadBlob, runJob, type RunningJob } from "../lib/engine";
 import { formatBytes, formatDuration, uid } from "../lib/format";
+import { analyzeMp3, type Mp3Info } from "../lib/mp3";
+import type { Method, Stage, Transition } from "../lib/protocol";
+import { QUALITIES } from "../lib/quality";
 
 interface Track {
   id: string;
   file: File;
   duration: number;
+  mp3: Mp3Info | null;
 }
 
-type Phase =
-  | { kind: "idle" }
-  | { kind: "decoding"; index: number }
-  | { kind: "mixing" }
-  | { kind: "encoding"; progress: number };
+type Phase = { kind: "idle" } | { kind: "working"; stage: Stage; progress: number | null };
 
 interface Result {
   blob: Blob;
   url: string;
   duration: number;
   name: string;
+  method: Method;
 }
 
 const ACCEPT = "audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac";
@@ -35,9 +36,21 @@ const TRANSITIONS = [
   { kind: "crossfade", label: "Crossfade" },
 ] as const;
 
+/** Why the tracks can't be joined without re-encoding, or null if they can. */
+function originalBlocker(tracks: Track[], mode: Transition["kind"]): string | null {
+  if (mode === "crossfade") return "crossfades have to re-encode the audio.";
+  if (tracks.some((t) => !t.mp3)) return "every track has to be an MP3.";
+  const [first] = tracks;
+  if (!first?.mp3) return null;
+  if (tracks.some((t) => t.mp3!.sampleRate !== first.mp3!.sampleRate)) return "the tracks use different sample rates.";
+  if (tracks.some((t) => t.mp3!.channels !== first.mp3!.channels)) return "some tracks are mono and some are stereo.";
+  return null;
+}
+
 export function Stitcher() {
   const [tracks, setTracks] = useState<Track[]>([]);
-  const [settings, setSettings] = useState<EncodeSettings>(DEFAULT_SETTINGS);
+  const [quality, setQuality] = useState<QualityChoice>("original");
+  const [clean, setClean] = useState(false);
   const [mode, setMode] = useState<Transition["kind"]>("none");
   const [seconds, setSeconds] = useState(2);
   const [name, setName] = useState("stitched");
@@ -45,8 +58,7 @@ export function Stitcher() {
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
-  const job = useRef<EncodeJob | null>(null);
-  const stop = useRef(false);
+  const job = useRef<RunningJob | null>(null);
   const resultRef = useRef(result);
   resultRef.current = result;
 
@@ -58,15 +70,20 @@ export function Stitcher() {
   );
 
   const busy = phase.kind !== "idle";
-  const transition: Transition = mode === "none" ? { kind: "none" } : { kind: mode, seconds };
+  const blocker = originalBlocker(tracks, mode);
+  const effective = quality === "original" && blocker ? "recommended" : quality;
   const knownTotal = tracks.reduce((sum, t) => sum + (Number.isFinite(t.duration) ? t.duration : 0), 0);
   const estimate =
-    knownTotal +
-    Math.max(0, tracks.length - 1) * (mode === "gap" ? seconds : mode === "crossfade" ? -seconds : 0);
+    knownTotal + Math.max(0, tracks.length - 1) * (mode === "gap" ? seconds : mode === "crossfade" ? -seconds : 0);
 
   const add = async (files: File[]) => {
     const added = await Promise.all(
-      files.map(async (file) => ({ id: uid(), file, duration: await probeDuration(file) })),
+      files.map(async (file) => ({
+        id: uid(),
+        file,
+        duration: await probeDuration(file),
+        mp3: await analyzeMp3(file).catch(() => null),
+      })),
     );
     setTracks((list) => [...list, ...added]);
   };
@@ -82,43 +99,42 @@ export function Stitcher() {
 
   const run = async () => {
     setError(null);
-    stop.current = false;
     if (result) URL.revokeObjectURL(result.url);
     setResult(null);
+    setPhase({ kind: "working", stage: "working", progress: 0 });
+    const transition: Transition = mode === "none" ? { kind: "none" } : { kind: mode, seconds };
+    const filename = `${name.trim() || "stitched"}.mp3`;
     try {
-      const buffers: AudioBuffer[] = [];
-      for (let i = 0; i < tracks.length; i++) {
-        if (stop.current) throw new CancelledError();
-        setPhase({ kind: "decoding", index: i });
-        try {
-          buffers.push(await decodeFile(tracks[i].file, settings.sampleRate));
-        } catch (err) {
-          throw new Error(`${tracks[i].file.name}: ${err instanceof Error ? err.message : String(err)}`);
-        }
-      }
-      if (stop.current) throw new CancelledError();
-      setPhase({ kind: "mixing" });
-      await new Promise((r) => setTimeout(r, 30)); // let the UI paint
-      const pcm = stitch(buffers, settings.channels, transition);
-      const duration = pcm[0].length / settings.sampleRate;
-      setPhase({ kind: "encoding", progress: 0 });
-      job.current = encodeMp3(pcm, settings.sampleRate, settings.bitrate, (progress) =>
-        setPhase({ kind: "encoding", progress }),
+      job.current = runJob(
+        {
+          kind: "stitch",
+          files: tracks.map((t) => t.file),
+          durations: tracks.map((t) => t.duration),
+          output:
+            effective === "original"
+              ? { kind: "original" }
+              : { kind: "encode", bitrate: QUALITIES[effective].bitrate, channels: QUALITIES[effective].channels },
+          transition,
+          tags: clean
+            ? null
+            : {
+                TIT2: name.trim() || "stitched",
+                TSSE:
+                  effective === "original"
+                    ? "mp3 tools (joined without re-encoding)"
+                    : `mp3 tools (LAME, ${QUALITIES[effective].bitrate} kbps)`,
+              },
+        },
+        (stage, progress) => setPhase({ kind: "working", stage, progress }),
       );
-      const blob = await job.current.promise;
-      const filename = `${name.trim() || "stitched"}.mp3`;
-      setResult({ blob, url: URL.createObjectURL(blob), duration, name: filename });
+      const { blob, duration, method } = await job.current.promise;
+      setResult({ blob, url: URL.createObjectURL(blob), duration, name: filename, method });
     } catch (err) {
       if (!(err instanceof CancelledError)) setError(err instanceof Error ? err.message : String(err));
     } finally {
       job.current = null;
       setPhase({ kind: "idle" });
     }
-  };
-
-  const cancel = () => {
-    stop.current = true;
-    job.current?.cancel();
   };
 
   return (
@@ -163,7 +179,7 @@ export function Stitcher() {
                   onDragEnd={() => setDragId(null)}
                   className={`flex items-center gap-3 px-3 py-3 transition-colors duration-200 sm:px-4 ${
                     dragId === track.id ? "bg-ember/10" : "bg-white"
-                  } ${phase.kind === "decoding" && phase.index === index ? "bg-stone-50" : ""}`}
+                  }`}
                 >
                   <GripVertical
                     className={`size-4 shrink-0 text-stone-400 ${busy ? "" : "cursor-grab active:cursor-grabbing"}`}
@@ -178,6 +194,7 @@ export function Stitcher() {
                     </p>
                     <p className="mt-0.5 text-xs text-stone-500 tabular-nums">
                       {formatDuration(track.duration)} · {formatBytes(track.file.size)}
+                      {track.mp3 && ` · ${(track.mp3.sampleRate / 1000).toFixed(1)} kHz ${track.mp3.channels === 1 ? "mono" : "stereo"}`}
                     </p>
                   </div>
                   <div className="flex items-center">
@@ -218,33 +235,26 @@ export function Stitcher() {
           </Panel>
         )}
 
-        {(busy || result || error) && (
+        {(phase.kind === "working" || result || error) && (
           <Panel className="p-5">
-            {busy && (
+            {phase.kind === "working" && (
               <div role="status">
-                <p className="mb-3 text-sm font-medium text-neutral-900">
-                  {phase.kind === "decoding"
-                    ? `Reading track ${phase.index + 1} of ${tracks.length}…`
-                    : phase.kind === "mixing"
-                      ? "Joining tracks…"
-                      : phase.kind === "encoding"
-                        ? `Encoding MP3… ${Math.round(phase.progress * 100)}%`
-                        : ""}
+                <p className="mb-3 text-sm font-medium text-neutral-900 tabular-nums">
+                  {phase.stage === "decoding"
+                    ? "Decoding a track…"
+                    : effective === "original"
+                      ? `Joining… ${Math.round((phase.progress ?? 0) * 100)}%`
+                      : `Mixing and encoding… ${Math.round((phase.progress ?? 0) * 100)}%`}
                 </p>
                 <Progress
-                  value={
-                    phase.kind === "decoding"
-                      ? (phase.index / tracks.length) * 0.3
-                      : phase.kind === "encoding"
-                        ? 0.3 + phase.progress * 0.7
-                        : 0.3
-                  }
+                  value={phase.progress ?? 0}
+                  indeterminate={phase.stage === "decoding" || phase.progress === null}
                 />
               </div>
             )}
             {error && !busy && <p className="text-sm text-red-600">{error}</p>}
             {result && !busy && (
-              <div>
+              <div data-method={result.method}>
                 <div className="flex flex-wrap items-center gap-4">
                   <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-ember text-ink">
                     <Music className="size-4" aria-hidden="true" />
@@ -253,6 +263,7 @@ export function Stitcher() {
                     <p className="truncate text-sm font-semibold text-neutral-900">{result.name}</p>
                     <p className="mt-0.5 text-xs text-stone-500 tabular-nums">
                       {formatDuration(result.duration)} · {formatBytes(result.blob.size)}
+                      {result.method === "original" && " · original quality"}
                     </p>
                   </div>
                   <Button variant="primary" onClick={() => downloadBlob(result.blob, result.name)}>
@@ -270,7 +281,7 @@ export function Stitcher() {
         <p className="mb-1 text-lg font-semibold text-neutral-900">Mix</p>
         <p className="mb-5 text-sm text-stone-500">How tracks meet, and what comes out.</p>
 
-        <fieldset className="mb-4" disabled={busy}>
+        <fieldset className="mb-5" disabled={busy}>
           <legend className={labelClass}>Transition</legend>
           <div className="mt-1.5 grid grid-cols-3 gap-1 rounded-lg border border-stone-300 bg-stone-100 p-1">
             {TRANSITIONS.map((t) => (
@@ -280,9 +291,7 @@ export function Stitcher() {
                 onClick={() => setMode(t.kind)}
                 aria-pressed={mode === t.kind}
                 className={`h-9 cursor-pointer rounded-md px-1 text-xs font-medium transition duration-200 ease-out ${
-                  mode === t.kind
-                    ? "bg-white text-neutral-900 shadow-sm"
-                    : "text-stone-500 hover:text-neutral-900"
+                  mode === t.kind ? "bg-white text-neutral-900 shadow-sm" : "text-stone-500 hover:text-neutral-900"
                 }`}
               >
                 {t.label}
@@ -308,27 +317,49 @@ export function Stitcher() {
           )}
         </fieldset>
 
-        <SettingsFields value={settings} onChange={setSettings} disabled={busy} />
-
-        <label className={`${labelClass} mt-4`}>
-          File name
-          <div className="relative">
-            <input
-              className={`${inputClass} pr-14`}
-              value={name}
-              disabled={busy}
-              onChange={(e) => setName(e.currentTarget.value)}
-              spellCheck={false}
-            />
-            <span className="pointer-events-none absolute top-1/2 right-3 mt-0.75 -translate-y-1/2 text-sm text-stone-400 normal-case tracking-normal">
-              .mp3
-            </span>
-          </div>
-        </label>
+        <div className="grid gap-5">
+          <QualityPicker
+            value={quality}
+            onChange={setQuality}
+            disabled={busy}
+            original={tracks.length && blocker ? blocker : true}
+          />
+          <Toggle
+            label="Clean output"
+            checked={clean}
+            onChange={setClean}
+            disabled={busy}
+            description={
+              effective === "original" ? (
+                <>
+                  {CLEAN_HELP} With Original quality the audio frames are copied untouched, so traces of the
+                  encoder that made them can remain. Pick another quality for a fully clean file.
+                </>
+              ) : (
+                CLEAN_HELP
+              )
+            }
+          />
+          <label className={labelClass}>
+            File name
+            <div className="relative">
+              <input
+                className={`${inputClass} pr-14`}
+                value={name}
+                disabled={busy}
+                onChange={(e) => setName(e.currentTarget.value)}
+                spellCheck={false}
+              />
+              <span className="pointer-events-none absolute top-1/2 right-3 mt-0.75 -translate-y-1/2 text-sm tracking-normal text-stone-400 normal-case">
+                .mp3
+              </span>
+            </div>
+          </label>
+        </div>
 
         <div className="mt-6 grid gap-2.5">
           {busy ? (
-            <Button variant="outline" onClick={cancel}>
+            <Button variant="outline" onClick={() => job.current?.cancel()}>
               <Square className="size-3.5" aria-hidden="true" /> Stop
             </Button>
           ) : (

@@ -2,22 +2,32 @@ import { useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, Download, FileVideo, Loader2, Square, Trash2, Wand2 } from "lucide-react";
 import { Button } from "../components/Button";
 import { Dropzone } from "../components/Dropzone";
+import { CLEAN_HELP, QualityPicker, Toggle, type QualityChoice } from "../components/Fields";
 import { Panel } from "../components/Panel";
 import { Progress } from "../components/Progress";
-import { SettingsFields } from "../components/SettingsFields";
-import { DEFAULT_SETTINGS, decodeFile, toChannels, type EncodeSettings } from "../lib/audio";
-import { CancelledError, downloadBlob, encodeMp3, type EncodeJob } from "../lib/encode";
+import { CancelledError, downloadBlob, runJob, type RunningJob } from "../lib/engine";
 import { formatBytes, formatDuration, toMp3Name, uid } from "../lib/format";
+import type { Method, Stage } from "../lib/protocol";
+import { QUALITIES, type QualityId } from "../lib/quality";
 
-type Status = "queued" | "decoding" | "encoding" | "done" | "error";
+type Status = "queued" | "working" | "done" | "error";
+
+interface Result {
+  blob: Blob;
+  url: string;
+  name: string;
+  duration: number;
+  method: Method;
+  label: string;
+}
 
 interface Item {
   id: string;
   file: File;
   status: Status;
-  progress: number;
-  duration?: number;
-  result?: { blob: Blob; url: string; settings: EncodeSettings };
+  stage: Stage;
+  progress: number | null;
+  result?: Result;
   error?: string;
 }
 
@@ -25,9 +35,10 @@ const ACCEPT = "video/*,audio/*,.mp4,.m4v,.mov,.m4a,.webm,.mkv";
 
 export function Converter() {
   const [items, setItems] = useState<Item[]>([]);
-  const [settings, setSettings] = useState<EncodeSettings>(DEFAULT_SETTINGS);
+  const [quality, setQuality] = useState<QualityId>("recommended");
+  const [clean, setClean] = useState(false);
   const [running, setRunning] = useState(false);
-  const job = useRef<EncodeJob | null>(null);
+  const job = useRef<RunningJob | null>(null);
   const stop = useRef(false);
   const itemsRef = useRef(items);
   itemsRef.current = items;
@@ -44,7 +55,10 @@ export function Converter() {
     setItems((list) => list.map((i) => (i.id === id ? { ...i, ...next } : i)));
 
   const add = (files: File[]) =>
-    setItems((list) => [...list, ...files.map((file) => ({ id: uid(), file, status: "queued" as const, progress: 0 }))]);
+    setItems((list) => [
+      ...list,
+      ...files.map((file) => ({ id: uid(), file, status: "queued" as const, stage: "working" as const, progress: 0 })),
+    ]);
 
   const remove = (id: string) =>
     setItems((list) => {
@@ -64,25 +78,39 @@ export function Converter() {
   const run = async () => {
     setRunning(true);
     stop.current = false;
-    const queue = itemsRef.current.filter((i) => i.status === "queued" || i.status === "error");
+    const q = QUALITIES[quality];
+    const list = itemsRef.current;
+    const queue = list.filter((i) => i.status === "queued" || i.status === "error");
     for (const item of queue) {
       if (stop.current) break;
+      const position = list.indexOf(item) + 1;
+      const name = clean ? (list.length > 1 ? `audio-${position}.mp3` : "audio.mp3") : toMp3Name(item.file.name);
+      patch(item.id, { status: "working", stage: "working", progress: 0, error: undefined });
       try {
-        patch(item.id, { status: "decoding", progress: 0, error: undefined });
-        const buffer = await decodeFile(item.file, settings.sampleRate);
-        if (stop.current) {
-          patch(item.id, { status: "queued" });
-          break;
-        }
-        patch(item.id, { status: "encoding", duration: buffer.duration });
-        job.current = encodeMp3(toChannels(buffer, settings.channels), buffer.sampleRate, settings.bitrate, (p) =>
-          patch(item.id, { progress: p }),
+        job.current = runJob(
+          {
+            kind: "convert",
+            file: item.file,
+            bitrate: q.bitrate,
+            channels: q.channels,
+            tags: clean
+              ? null
+              : { TIT2: item.file.name.replace(/\.[^.]+$/, ""), TSSE: `mp3 tools (LAME, ${q.bitrate} kbps)` },
+          },
+          (stage, progress) => patch(item.id, { stage, progress }),
         );
-        const blob = await job.current.promise;
+        const { blob, duration, method } = await job.current.promise;
         patch(item.id, {
           status: "done",
           progress: 1,
-          result: { blob, url: URL.createObjectURL(blob), settings },
+          result: {
+            blob,
+            url: URL.createObjectURL(blob),
+            name,
+            duration,
+            method,
+            label: `${q.bitrate} kbps ${q.channels === 1 ? "mono" : "stereo"}${clean ? " · clean" : ""}`,
+          },
         });
       } catch (err) {
         if (err instanceof CancelledError) {
@@ -104,7 +132,7 @@ export function Converter() {
 
   const downloadAll = async () => {
     for (const item of finished) {
-      downloadBlob(item.result!.blob, toMp3Name(item.file.name));
+      downloadBlob(item.result!.blob, item.result!.name);
       await new Promise((r) => setTimeout(r, 300));
     }
   };
@@ -116,7 +144,7 @@ export function Converter() {
           accept={ACCEPT}
           compact={items.length > 0}
           title={items.length ? "Add more videos" : "Drop MP4 files here, or click to browse"}
-          hint="MP4, MOV, M4A, WebM and most other formats your browser can play."
+          hint="MP4, MOV, M4A, WebM and most other formats your browser can play. Any length."
           onFiles={add}
         />
 
@@ -142,7 +170,10 @@ export function Converter() {
       <Panel className="p-5 lg:sticky lg:top-5">
         <p className="mb-1 text-lg font-semibold text-neutral-900">Output</p>
         <p className="mb-5 text-sm text-stone-500">Applies to files you convert next.</p>
-        <SettingsFields value={settings} onChange={setSettings} disabled={running} />
+        <div className="grid gap-5">
+          <QualityPicker value={quality} onChange={(v: QualityChoice) => setQuality(v as QualityId)} disabled={running} />
+          <Toggle label="Clean output" checked={clean} onChange={setClean} disabled={running} description={CLEAN_HELP} />
+        </div>
 
         <div className="mt-6 grid gap-2.5">
           {running ? (
@@ -170,10 +201,22 @@ export function Converter() {
   );
 }
 
+function statusLine(item: Item): string {
+  if (item.status === "done" && item.result) {
+    return `${formatBytes(item.file.size)} → ${formatBytes(item.result.blob.size)} · ${formatDuration(item.result.duration)} · ${item.result.label}`;
+  }
+  if (item.status === "working") {
+    if (item.stage === "decoding") return "Decoding audio…";
+    return `Converting… ${Math.round((item.progress ?? 0) * 100)}%`;
+  }
+  if (item.status === "error") return "Failed";
+  return `${formatBytes(item.file.size)} · ready`;
+}
+
 function ConvertRow({ item, busy, onRemove }: { item: Item; busy: boolean; onRemove: () => void }) {
-  const working = item.status === "decoding" || item.status === "encoding";
+  const working = item.status === "working";
   return (
-    <li className="px-5 py-4">
+    <li className="px-5 py-4" data-method={item.result?.method}>
       <div className="flex items-center gap-3.5">
         <span
           className={`grid size-10 shrink-0 place-items-center rounded-lg border ${
@@ -197,19 +240,9 @@ function ConvertRow({ item, busy, onRemove }: { item: Item; busy: boolean; onRem
 
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium text-neutral-900" title={item.file.name}>
-            {item.status === "done" ? toMp3Name(item.file.name) : item.file.name}
+            {item.result ? item.result.name : item.file.name}
           </p>
-          <p className="mt-0.5 text-xs text-stone-500">
-            {item.status === "done" && item.result
-              ? `${formatBytes(item.file.size)} → ${formatBytes(item.result.blob.size)} · ${formatDuration(item.duration ?? NaN)} · ${item.result.settings.bitrate} kbps`
-              : item.status === "decoding"
-                ? "Reading audio…"
-                : item.status === "encoding"
-                  ? `Encoding MP3… ${Math.round(item.progress * 100)}%`
-                  : item.status === "error"
-                    ? "Failed"
-                    : `${formatBytes(item.file.size)} · ready`}
-          </p>
+          <p className="mt-0.5 text-xs text-stone-500 tabular-nums">{statusLine(item)}</p>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -217,8 +250,8 @@ function ConvertRow({ item, busy, onRemove }: { item: Item; busy: boolean; onRem
             <Button
               variant="primary"
               size="sm"
-              onClick={() => downloadBlob(item.result!.blob, toMp3Name(item.file.name))}
-              aria-label={`Download ${toMp3Name(item.file.name)}`}
+              onClick={() => downloadBlob(item.result!.blob, item.result!.name)}
+              aria-label={`Download ${item.result.name}`}
             >
               <Download className="size-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">Download</span>
@@ -232,7 +265,7 @@ function ConvertRow({ item, busy, onRemove }: { item: Item; busy: boolean; onRem
 
       {working && (
         <div className="mt-3 pl-13.5">
-          <Progress value={item.progress} indeterminate={item.status === "decoding"} />
+          <Progress value={item.progress ?? 0} indeterminate={item.stage === "decoding" || item.progress === null} />
         </div>
       )}
       {item.error && <p className="mt-2 pl-13.5 text-xs text-red-600">{item.error}</p>}

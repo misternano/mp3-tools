@@ -5,8 +5,19 @@ Two small audio tools that run entirely in the browser:
 - **MP4 → MP3**: pull the audio track out of one or more videos (MP4, MOV, M4A, WebM, …).
 - **Stitch MP3s**: join tracks in any order, back to back, with a silence gap, or with an equal-power crossfade.
 
-Nothing is uploaded. The browser's own decoder (`decodeAudioData`) reads the audio, and
-[lamejs](https://github.com/shijinyu/lamejs) encodes MP3 in a Web Worker.
+Nothing is uploaded, and file length isn't a practical limit:
+
+- **Streaming:** MP4/MOV/M4A are demuxed with [mp4box.js](https://github.com/gpac/mp4box.js) and MP3s with a small
+  frame parser, decoded with WebCodecs and encoded with [lamejs](https://github.com/shijinyu/lamejs) piece by piece in a
+  Web Worker. For non-fragmented MP4s only the audio bytes are read; the video is skipped.
+- **Fallback:** formats or browsers that can't stream (WebM, WAV, no WebCodecs) are decoded whole with Web Audio, then fed
+  to the encoder in slices.
+- **Lossless join:** MP3s with the same sample rate and channel count are joined frame by frame without re-encoding
+  (silent frames for gaps, plus a Xing/Info frame so players show the right duration). Crossfades re-encode.
+- **Quality presets:** Lowest (64 kbps mono), Recommended (192 kbps stereo), Highest (320 kbps stereo).
+- **Clean output:** no ID3 tags, no title, generic file names, and LAME's encoder signature in each frame's ancillary
+  bits is zeroed (see `quietLameAncillary` in `vite.config.ts`). Lossless joins copy frames untouched, so the original
+  encoder's signature can remain there.
 
 Built with React, Vite, Tailwind CSS v4 and TypeScript.
 
@@ -47,5 +58,7 @@ npm run deploy   # builds, then runs: wrangler pages deploy dist --project-name 
 
 ## Limits
 
-Audio is decoded fully into memory, so very long inputs (several hours) can exhaust a tab's memory.
-Codec support depends on the browser: Chrome, Edge, Firefox and Safari all decode AAC, MP3 and Opus.
+- The fallback path (no WebCodecs, or formats like WebM/WAV) still decodes the whole file into memory.
+- Lossless joins can leave a ~50 ms pause at each join (each MP3's encoder delay and padding).
+- `@breezystack/lamejs` is pinned to an exact version because the build patches its source; the build fails if the
+  patch no longer applies after an upgrade.

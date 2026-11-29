@@ -10,12 +10,12 @@ const STEPS = [
   {
     icon: Cpu,
     title: "Your browser does the work",
-    body: "Your browser's own decoder reads the audio, and a LAME MP3 encoder runs in a background worker so the page stays responsive.",
+    body: "Audio is decoded and encoded piece by piece in a background worker, so even hours-long videos don't fill up memory. MP3s with matching formats are joined without re-encoding at all.",
   },
   {
     icon: Download,
     title: "Listen, then download",
-    body: "Preview the result right on the page, then save it. Choose a bitrate from 96 to 320 kbps, stereo or mono.",
+    body: "Pick Lowest, Recommended or Highest quality, preview the result right on the page, then save it. Turn on Clean output to leave out every tag.",
   },
 ];
 
