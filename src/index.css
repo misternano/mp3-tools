@@ -1,0 +1,55 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #0c0b0a;
+  --color-ember: #ff8a3d;
+  --color-ember-soft: #ffa96b;
+  --color-ember-deep: #e2600f;
+  --spacing-17: 4.25rem;
+  --spacing-19: 4.75rem;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    @apply bg-ink text-white;
+  }
+  ::selection {
+    @apply bg-ember text-ink;
+  }
+}
+
+/* Scroll-reveal: elements start slightly lowered and fade in once visible. */
+[data-reveal] {
+  opacity: 0;
+  transform: translateY(14px);
+  transition:
+    opacity 700ms cubic-bezier(0, 0, 0.2, 1),
+    transform 700ms cubic-bezier(0, 0, 0.2, 1);
+}
+[data-reveal][data-visible] {
+  opacity: 1;
+  transform: none;
+}
+
+@keyframes bar {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(1); }
+}
+.wave-bar {
+  transform-origin: center;
+  animation: bar 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  [data-reveal] { opacity: 1; transform: none; transition: none; }
+  .wave-bar { animation: none; }
+}
+
+input[type="range"] {
+  accent-color: var(--color-ember-deep);
+}
