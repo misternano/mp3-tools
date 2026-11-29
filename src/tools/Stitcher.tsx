@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Download, GripVertical, Layers, Music, Square, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Download, FolderDown, GripVertical, Layers, Music, Square, Trash2 } from "lucide-react";
 import { Button } from "../components/Button";
 import { Dropzone } from "../components/Dropzone";
 import { CLEAN_HELP, QualityPicker, Toggle, inputClass, labelClass, type QualityChoice } from "../components/Fields";
 import { Panel } from "../components/Panel";
 import { Progress } from "../components/Progress";
 import { probeDuration } from "../lib/audio";
-import { CancelledError, downloadBlob, runJob, type RunningJob } from "../lib/engine";
-import { formatBytes, formatDuration, uid } from "../lib/format";
+import { CancelledError, canSaveAs, downloadBlob, runJob, saveBlobAs, type RunningJob } from "../lib/engine";
+import { baseName, formatBytes, formatDuration, mp3FileName, uid } from "../lib/format";
 import { analyzeMp3, type Mp3Info } from "../lib/mp3";
 import type { Method, Stage, Transition } from "../lib/protocol";
 import { QUALITIES } from "../lib/quality";
@@ -103,7 +103,7 @@ export function Stitcher() {
     setResult(null);
     setPhase({ kind: "working", stage: "working", progress: 0 });
     const transition: Transition = mode === "none" ? { kind: "none" } : { kind: mode, seconds };
-    const filename = `${name.trim() || "stitched"}.mp3`;
+    const filename = mp3FileName(name, "stitched");
     try {
       job.current = runJob(
         {
@@ -118,7 +118,7 @@ export function Stitcher() {
           tags: clean
             ? null
             : {
-                TIT2: name.trim() || "stitched",
+                TIT2: baseName(filename),
                 TSSE:
                   effective === "original"
                     ? "mp3 tools (joined without re-encoding)"
@@ -266,9 +266,16 @@ export function Stitcher() {
                       {result.method === "original" && " · original quality"}
                     </p>
                   </div>
-                  <Button variant="primary" onClick={() => downloadBlob(result.blob, result.name)}>
-                    <Download className="size-4" aria-hidden="true" /> Download
-                  </Button>
+                  <div className="flex gap-2">
+                    <Button variant="primary" onClick={() => downloadBlob(result.blob, result.name)}>
+                      <Download className="size-4" aria-hidden="true" /> Download
+                    </Button>
+                    {canSaveAs && (
+                      <Button variant="outline" onClick={() => saveBlobAs(result.blob, result.name)}>
+                        <FolderDown className="size-4" aria-hidden="true" /> Save as…
+                      </Button>
+                    )}
+                  </div>
                 </div>
                 <audio className="mt-4 h-10 w-full" controls src={result.url} />
               </div>

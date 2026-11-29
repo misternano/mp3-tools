@@ -10,6 +10,7 @@
  */
 import { createFile, MP4BoxBuffer } from "mp4box";
 import { analyzeMp3, mp3Frames, silentFrame, summaryFrame, id3Tag, type Mp3Info } from "./mp3";
+import { findPcmTrack, pcmTrackSource, readMoov } from "./mov";
 import { Mp3Writer } from "./mp3writer";
 import { MP3_RATES, remix, slicePlanes, type Pcm, type Planes } from "./pcm";
 import type { ConvertJob, FromWorker, Job, Method, StitchJob, ToWorker } from "./protocol";
@@ -237,14 +238,22 @@ async function mp4Source(file: File, onProgress: Progress): Promise<Source | nul
   return decodeStream(config, table());
 }
 
-const MP4_BOXES = new Set(["ftyp", "moov", "mdat", "free", "wide", "skip", "styp"]);
+/** Top-level boxes an MP4 / QuickTime MOV file can start with. */
+const MP4_BOXES = new Set(["ftyp", "moov", "mdat", "free", "wide", "skip", "styp", "pnot"]);
 
 /** A streaming decoder for this file, or null if it can't be streamed here. */
 async function openStream(file: File, onProgress: Progress): Promise<Source | null> {
-  if (typeof AudioDecoder === "undefined") return null;
   const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
   const box = String.fromCharCode(...head.subarray(4, 8));
-  if (MP4_BOXES.has(box)) return mp4Source(file, onProgress);
+  if (MP4_BOXES.has(box)) {
+    // Raw PCM audio (common in camera MOVs) is read directly; no decoder needed.
+    const moov = await readMoov(file);
+    const pcm = moov && findPcmTrack(moov);
+    if (pcm) return pcmTrackSource(file, pcm, onProgress);
+    if (typeof AudioDecoder === "undefined") return null;
+    return mp4Source(file, onProgress);
+  }
+  if (typeof AudioDecoder === "undefined") return null;
   const info = await analyzeMp3(file);
   return info ? mp3Source(file, info, onProgress) : null;
 }

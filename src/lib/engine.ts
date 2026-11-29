@@ -109,3 +109,31 @@ export function downloadBlob(blob: Blob, filename: string) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
+
+interface SaveFilePickerWindow {
+  showSaveFilePicker?: (options: {
+    suggestedName?: string;
+    types?: { description: string; accept: Record<string, string[]> }[];
+  }) => Promise<{ createWritable: () => Promise<{ write: (data: Blob) => Promise<void>; close: () => Promise<void> }> }>;
+}
+
+/** Whether the browser can show a native "Save as" dialog (Chromium browsers). */
+export const canSaveAs = typeof window !== "undefined" && "showSaveFilePicker" in window && window.self === window.top;
+
+/** Let the user pick where to save, and under what name. Falls back to a plain download. */
+export async function saveBlobAs(blob: Blob, filename: string) {
+  const picker = (window as unknown as SaveFilePickerWindow).showSaveFilePicker;
+  if (!picker) return downloadBlob(blob, filename);
+  try {
+    const handle = await picker.call(window, {
+      suggestedName: filename,
+      types: [{ description: "MP3 audio", accept: { "audio/mpeg": [".mp3"] } }],
+    });
+    const writable = await handle.createWritable();
+    await writable.write(blob);
+    await writable.close();
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") return; // dialog cancelled
+    throw err;
+  }
+}

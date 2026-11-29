@@ -2,7 +2,8 @@
 
 Two small audio tools that run entirely in the browser:
 
-- **MP4 → MP3**: pull the audio track out of one or more videos (MP4, MOV, M4A, WebM, …).
+- **MP4/MOV → MP3**: pull the audio track out of one or more videos (MP4, MOV, M4A, WebM, …). Rename the output, or
+  use **Save as…** (Chrome/Edge) to pick a folder.
 - **Stitch MP3s**: join tracks in any order, back to back, with a silence gap, or with an equal-power crossfade.
 
 Nothing is uploaded, and file length isn't a practical limit:
@@ -10,6 +11,8 @@ Nothing is uploaded, and file length isn't a practical limit:
 - **Streaming:** MP4/MOV/M4A are demuxed with [mp4box.js](https://github.com/gpac/mp4box.js) and MP3s with a small
   frame parser, decoded with WebCodecs and encoded with [lamejs](https://github.com/shijinyu/lamejs) piece by piece in a
   Web Worker. For non-fragmented MP4s only the audio bytes are read; the video is skipped.
+- **MOV with uncompressed audio:** camera/editor MOVs that store raw PCM (`sowt`, `twos`, `in24`, `lpcm`, …) are read
+  straight from the file by `src/lib/mov.ts`, with no decoder needed.
 - **Fallback:** formats or browsers that can't stream (WebM, WAV, no WebCodecs) are decoded whole with Web Audio, then fed
   to the encoder in slices.
 - **Lossless join:** MP3s with the same sample rate and channel count are joined frame by frame without re-encoding

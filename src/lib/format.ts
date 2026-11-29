@@ -20,10 +20,20 @@ export function formatDuration(seconds: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
 
-/** "My Video.final.mp4" -> "My Video.final.mp3" */
-export function toMp3Name(name: string): string {
+/** "My Video.final.mp4" -> "My Video.final" */
+export function baseName(name: string): string {
   const dot = name.lastIndexOf(".");
-  return `${dot > 0 ? name.slice(0, dot) : name}.mp3`;
+  return dot > 0 ? name.slice(0, dot) : name;
+}
+
+/** Turn whatever the user typed into a safe "name.mp3". */
+export function mp3FileName(input: string, fallback = "audio"): string {
+  const cleaned = input
+    .replace(/\.mp3$/i, "")
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_")
+    .trim()
+    .replace(/^\.+/, "");
+  return `${cleaned || fallback}.mp3`;
 }
 
 export function uid(): string {

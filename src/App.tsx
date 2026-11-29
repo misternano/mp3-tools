@@ -12,7 +12,7 @@ import { Stitcher } from "./tools/Stitcher";
 export type Tool = "convert" | "stitch";
 
 const TOOLS = [
-  { id: "convert", label: "MP4 → MP3", icon: FileVideo, heading: "Convert video to audio.", blurb: "Pull the audio track out of one video or a whole batch." },
+  { id: "convert", label: "MP4/MOV → MP3", icon: FileVideo, heading: "Convert video to audio.", blurb: "Pull the audio out of MP4 and MOV videos, one at a time or a whole batch." },
   { id: "stitch", label: "Stitch MP3s", icon: Layers, heading: "Join tracks into one.", blurb: "Put songs, clips or chapters in order and export a single MP3." },
 ] as const;
 

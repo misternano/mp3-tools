@@ -5,7 +5,7 @@ const STEPS = [
   {
     icon: FolderOpen,
     title: "Drop your files",
-    body: "MP4s to convert, or a handful of MP3s to join. Reorder tracks by dragging, or with the arrow buttons.",
+    body: "MP4 or MOV videos to convert, or a handful of MP3s to join. Reorder tracks by dragging, or with the arrow buttons.",
   },
   {
     icon: Cpu,

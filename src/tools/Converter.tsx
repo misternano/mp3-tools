@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertCircle, Check, Download, FileVideo, Loader2, Square, Trash2, Wand2 } from "lucide-react";
+import { AlertCircle, Check, Download, FileVideo, FolderDown, Loader2, Square, Trash2, Wand2 } from "lucide-react";
 import { Button } from "../components/Button";
 import { Dropzone } from "../components/Dropzone";
 import { CLEAN_HELP, QualityPicker, Toggle, type QualityChoice } from "../components/Fields";
 import { Panel } from "../components/Panel";
 import { Progress } from "../components/Progress";
-import { CancelledError, downloadBlob, runJob, type RunningJob } from "../lib/engine";
-import { formatBytes, formatDuration, toMp3Name, uid } from "../lib/format";
+import { CancelledError, canSaveAs, downloadBlob, runJob, saveBlobAs, type RunningJob } from "../lib/engine";
+import { baseName, formatBytes, formatDuration, mp3FileName, uid } from "../lib/format";
 import type { Method, Stage } from "../lib/protocol";
 import { QUALITIES, type QualityId } from "../lib/quality";
 
@@ -15,7 +15,8 @@ type Status = "queued" | "working" | "done" | "error";
 interface Result {
   blob: Blob;
   url: string;
-  name: string;
+  /** Whether this file was made with Clean output (affects the suggested name). */
+  clean: boolean;
   duration: number;
   method: Method;
   label: string;
@@ -25,13 +26,22 @@ interface Item {
   id: string;
   file: File;
   status: Status;
+  /** Output name the user typed (without .mp3), if any. */
+  name?: string;
   stage: Stage;
   progress: number | null;
   result?: Result;
   error?: string;
 }
 
-const ACCEPT = "video/*,audio/*,.mp4,.m4v,.mov,.m4a,.webm,.mkv";
+const ACCEPT = "video/*,video/quicktime,audio/*,.mp4,.m4v,.mov,.qt,.m4a,.webm,.mkv";
+
+/** The name a file will be saved under: what the user typed, or a default. */
+function outputName(item: Item, position: number, count: number, clean: boolean): string {
+  const isClean = item.result ? item.result.clean : clean;
+  const fallback = isClean ? (count > 1 ? `audio-${position}` : "audio") : baseName(item.file.name);
+  return mp3FileName(item.name ?? fallback, fallback);
+}
 
 export function Converter() {
   const [items, setItems] = useState<Item[]>([]);
@@ -83,8 +93,6 @@ export function Converter() {
     const queue = list.filter((i) => i.status === "queued" || i.status === "error");
     for (const item of queue) {
       if (stop.current) break;
-      const position = list.indexOf(item) + 1;
-      const name = clean ? (list.length > 1 ? `audio-${position}.mp3` : "audio.mp3") : toMp3Name(item.file.name);
       patch(item.id, { status: "working", stage: "working", progress: 0, error: undefined });
       try {
         job.current = runJob(
@@ -95,7 +103,7 @@ export function Converter() {
             channels: q.channels,
             tags: clean
               ? null
-              : { TIT2: item.file.name.replace(/\.[^.]+$/, ""), TSSE: `mp3 tools (LAME, ${q.bitrate} kbps)` },
+              : { TIT2: baseName(outputName(item, 0, 1, false)), TSSE: `mp3 tools (LAME, ${q.bitrate} kbps)` },
           },
           (stage, progress) => patch(item.id, { stage, progress }),
         );
@@ -106,7 +114,7 @@ export function Converter() {
           result: {
             blob,
             url: URL.createObjectURL(blob),
-            name,
+            clean,
             duration,
             method,
             label: `${q.bitrate} kbps ${q.channels === 1 ? "mono" : "stereo"}${clean ? " · clean" : ""}`,
@@ -130,9 +138,11 @@ export function Converter() {
     job.current?.cancel();
   };
 
+  const nameOf = (item: Item) => outputName(item, items.indexOf(item) + 1, items.length, clean);
+
   const downloadAll = async () => {
     for (const item of finished) {
-      downloadBlob(item.result!.blob, item.result!.name);
+      downloadBlob(item.result!.blob, nameOf(item));
       await new Promise((r) => setTimeout(r, 300));
     }
   };
@@ -143,8 +153,8 @@ export function Converter() {
         <Dropzone
           accept={ACCEPT}
           compact={items.length > 0}
-          title={items.length ? "Add more videos" : "Drop MP4 files here, or click to browse"}
-          hint="MP4, MOV, M4A, WebM and most other formats your browser can play. Any length."
+          title={items.length ? "Add more videos" : "Drop MP4 or MOV files here, or click to browse"}
+          hint="MP4, MOV, M4A, WebM and most other formats your browser can play. Any length. Rename files before or after converting."
           onFiles={add}
         />
 
@@ -160,7 +170,14 @@ export function Converter() {
             </div>
             <ul className="divide-y divide-stone-200">
               {items.map((item) => (
-                <ConvertRow key={item.id} item={item} busy={running} onRemove={() => remove(item.id)} />
+                <ConvertRow
+                  key={item.id}
+                  item={item}
+                  name={nameOf(item)}
+                  busy={running}
+                  onRename={(name) => patch(item.id, { name })}
+                  onRemove={() => remove(item.id)}
+                />
               ))}
             </ul>
           </Panel>
@@ -213,7 +230,15 @@ function statusLine(item: Item): string {
   return `${formatBytes(item.file.size)} · ready`;
 }
 
-function ConvertRow({ item, busy, onRemove }: { item: Item; busy: boolean; onRemove: () => void }) {
+interface RowProps {
+  item: Item;
+  name: string;
+  busy: boolean;
+  onRename: (name: string | undefined) => void;
+  onRemove: () => void;
+}
+
+function ConvertRow({ item, name, busy, onRename, onRemove }: RowProps) {
   const working = item.status === "working";
   return (
     <li className="px-5 py-4" data-method={item.result?.method}>
@@ -239,23 +264,52 @@ function ConvertRow({ item, busy, onRemove }: { item: Item; busy: boolean; onRem
         </span>
 
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-neutral-900" title={item.file.name}>
-            {item.result ? item.result.name : item.file.name}
-          </p>
+          {working ? (
+            <p className="truncate text-sm font-medium text-neutral-900" title={item.file.name}>
+              {item.file.name}
+            </p>
+          ) : (
+            <label className="group/name flex min-w-0 items-center rounded-md border border-transparent -ml-1.5 pl-1.5 transition-colors hover:border-stone-300 focus-within:border-ember-deep focus-within:ring-3 focus-within:ring-ember/15">
+              <span className="sr-only">Output file name for {item.file.name}</span>
+              <input
+                className="h-7 min-w-0 flex-1 bg-transparent text-sm font-medium text-neutral-900 outline-none"
+                value={item.name ?? baseName(name)}
+                onChange={(e) => onRename(e.currentTarget.value)}
+                onBlur={(e) => !e.currentTarget.value.trim() && onRename(undefined)}
+                spellCheck={false}
+                title={`Saved as ${name}. Click to rename.`}
+              />
+              <span className="pr-2 text-sm text-stone-400">.mp3</span>
+            </label>
+          )}
           <p className="mt-0.5 text-xs text-stone-500 tabular-nums">{statusLine(item)}</p>
         </div>
 
         <div className="flex items-center gap-1.5">
           {item.result && (
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => downloadBlob(item.result!.blob, item.result!.name)}
-              aria-label={`Download ${item.result.name}`}
-            >
-              <Download className="size-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Download</span>
-            </Button>
+            <>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => downloadBlob(item.result!.blob, name)}
+                aria-label={`Download ${name}`}
+              >
+                <Download className="size-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Download</span>
+              </Button>
+              {canSaveAs && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => saveBlobAs(item.result!.blob, name)}
+                  aria-label={`Save ${name} as…`}
+                  title="Save as…"
+                >
+                  <FolderDown className="size-3.5" aria-hidden="true" />
+                  <span className="hidden md:inline">Save as…</span>
+                </Button>
+              )}
+            </>
           )}
           <Button variant="ghost" size="icon" onClick={onRemove} disabled={busy} aria-label={`Remove ${item.file.name}`}>
             <Trash2 className="size-3.5" aria-hidden="true" />
