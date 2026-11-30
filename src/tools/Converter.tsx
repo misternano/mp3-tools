@@ -154,6 +154,7 @@ export function Converter() {
           accept={ACCEPT}
           compact={items.length > 0}
           title={items.length ? "Add more videos" : "Drop MP4 or MOV files, or click to browse"}
+          hint="MP4, MOV, M4A, WebM and most other formats your browser can play. Any length. Rename files before or after converting."
           onFiles={add}
         />
 

@@ -73,6 +73,8 @@ export function Stitcher() {
   const blocker = originalBlocker(tracks, mode);
   const effective = quality === "original" && blocker ? "recommended" : quality;
   const knownTotal = tracks.reduce((sum, t) => sum + (Number.isFinite(t.duration) ? t.duration : 0), 0);
+  const estimate =
+    knownTotal + Math.max(0, tracks.length - 1) * (mode === "gap" ? seconds : mode === "crossfade" ? -seconds : 0);
 
   const add = async (files: File[]) => {
     const added = await Promise.all(
@@ -143,6 +145,7 @@ export function Stitcher() {
           compact={tracks.length > 0}
           disabled={busy}
           title={tracks.length ? "Add more tracks" : "Drop MP3 files, or click to browse"}
+          hint="Add two or more. Drag to reorder. WAV, M4A, OGG and FLAC work too."
           onFiles={add}
         />
 
@@ -361,6 +364,11 @@ export function Stitcher() {
               <Layers className="size-4" aria-hidden="true" />
               {tracks.length < 2 ? "Add at least 2 tracks" : `Stitch ${tracks.length} tracks`}
             </Button>
+          )}
+          {tracks.length >= 2 && (
+            <p className="text-center text-xs text-stone-500 tabular-nums">
+              About {formatDuration(Math.max(0, estimate))} of audio
+            </p>
           )}
         </div>
       </Panel>
