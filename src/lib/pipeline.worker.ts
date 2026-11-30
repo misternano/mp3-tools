@@ -122,6 +122,34 @@ async function* decodeStream(config: AudioDecoderConfig, packets: AsyncGenerator
   }
 }
 
+/**
+ * Drop encoder priming from the start and padding from the end (gapless
+ * playback), so loops and joins don't get little gaps of silence.
+ */
+async function* trim(source: Source, skipSeconds: number, keepSeconds: number | null): Source {
+  let toSkip = -1;
+  let left = Infinity;
+  try {
+    for await (const pcm of source) {
+      if (toSkip < 0) {
+        toSkip = Math.round(skipSeconds * pcm.sampleRate);
+        left = keepSeconds ? Math.round(keepSeconds * pcm.sampleRate) : Infinity;
+      }
+      const len = pcm.planes[0].length;
+      const from = Math.min(toSkip, len);
+      toSkip -= from;
+      const to = Math.min(len, from + left);
+      if (to > from) {
+        left -= to - from;
+        yield from === 0 && to === len ? pcm : { planes: slicePlanes(pcm.planes, from, to), sampleRate: pcm.sampleRate };
+      }
+      if (left <= 0) return;
+    }
+  } finally {
+    await source.return(undefined);
+  }
+}
+
 async function supported(config: AudioDecoderConfig): Promise<boolean> {
   try {
     return (await AudioDecoder.isConfigSupported(config)).supported === true;
@@ -140,7 +168,12 @@ async function mp3Source(file: File, info: Mp3Info, onProgress: Progress): Promi
       yield { type: "key", timestamp: Math.round(n++ * usPerFrame), data: frame.data };
     }
   }
-  return decodeStream(config, packets());
+  const g = info.gapless;
+  if (!g) return decodeStream(config, packets());
+  // Decoders add 529 samples of their own delay on top of the encoder's.
+  const skip = (g.delay + 529) / info.sampleRate;
+  const keep = g.frames ? (g.frames * info.samplesPerFrame - g.delay - g.padding) / info.sampleRate : null;
+  return trim(decodeStream(config, packets()), skip, keep);
 }
 
 // mp4box's box tree is loosely typed, so this section uses `any`.
@@ -191,6 +224,14 @@ async function mp4Source(file: File, onProgress: Progress): Promise<Source | nul
   };
   if (!(await supported(config))) return null;
 
+  // The edit list says how much encoder priming to skip and how long the audio really is.
+  const edit = trak?.edts?.elst?.entries?.find((e: any) => e.media_time >= 0);
+  const mediaScale = trak?.mdia?.mdhd?.timescale;
+  const movieScale = (mp4 as any).moov?.mvhd?.timescale;
+  const skip = edit && mediaScale ? edit.media_time / mediaScale : 0;
+  const keep = edit?.segment_duration && movieScale ? edit.segment_duration / movieScale : null;
+  const gapless = (source: Source) => (skip || keep ? trim(source, skip, keep) : source);
+
   if (info.isFragmented) {
     // Fragmented files keep their samples in moof/mdat pairs: walk the file in order.
     async function* fragmented(): AsyncGenerator<EncodedAudioChunkInit> {
@@ -205,7 +246,7 @@ async function mp4Source(file: File, onProgress: Progress): Promise<Source | nul
       mp4.flush();
       while (fragQueue.length) yield fragQueue.shift()!;
     }
-    return decodeStream(config, fragmented());
+    return gapless(decodeStream(config, fragmented()));
   }
 
   // Regular files list every sample in the header: read just the audio bytes,
@@ -235,7 +276,7 @@ async function mp4Source(file: File, onProgress: Progress): Promise<Source | nul
       onProgress(i / n);
     }
   }
-  return decodeStream(config, table());
+  return gapless(decodeStream(config, table()));
 }
 
 /** Top-level boxes an MP4 / QuickTime MOV file can start with. */
@@ -376,10 +417,57 @@ async function stitchEncode(job: StitchJob) {
   let fades: number[] = [];
   let tail: Planes | null = null;
   let streamedAll = true;
+  let limitSamples = Infinity;
+  let endFadeSamples = 0;
 
-  for (let i = 0; i < n; i++) {
+  /**
+   * Everything goes through here on its way to the encoder. With a limit it
+   * cuts the output at exactly that length, fading out over the last stretch.
+   */
+  const sink = {
+    full: false,
+    write(planes: Planes) {
+      const w = writer!;
+      if (this.full) return;
+      let len = planes[0].length;
+      const room = limitSamples - w.samples;
+      if (len >= room) {
+        planes = slicePlanes(planes, 0, room);
+        len = room;
+        this.full = true;
+      }
+      if (Number.isFinite(limitSamples) && endFadeSamples) {
+        const start = w.samples;
+        const from = Math.max(0, limitSamples - endFadeSamples - start);
+        if (from < len) {
+          planes = planes.map((p) => p.slice());
+          for (let j = from; j < len; j++) {
+            const g = Math.sin(((limitSamples - (start + j)) / endFadeSamples) * (Math.PI / 2));
+            for (const p of planes) p[j] *= g;
+          }
+        }
+      }
+      w.write(planes);
+    },
+    silence(samples: number) {
+      const zero = new Float32Array(Math.min(samples, 65536));
+      for (let left = samples; left > 0 && !this.full; left -= zero.length) {
+        const k = Math.min(left, zero.length);
+        this.write(Array.from({ length: channels }, () => zero.subarray(0, k)));
+      }
+    },
+  };
+
+  for (let i = 0; i < n && !sink.full; i++) {
     const progress: Progress = (p) =>
-      post({ type: "progress", stage: "working", value: (before(i) + p * weights[i]) / totalWeight });
+      post({
+        type: "progress",
+        stage: "working",
+        value:
+          writer && Number.isFinite(limitSamples)
+            ? Math.min(1, writer.samples / limitSamples)
+            : (before(i) + p * weights[i]) / totalWeight,
+      });
 
     // Open this track, streaming if we can and at the output rate.
     let source: Source | null = await openStream(job.files[i], progress).catch(() => null);
@@ -403,10 +491,14 @@ async function stitchEncode(job: StitchJob) {
         const limit = Math.min(d || Infinity, next || Infinity) / 2;
         return Math.floor(Math.min(want, limit) * rate);
       });
+      if (job.limit) limitSamples = Math.round(job.limit * rate);
+      if (job.endFade) endFadeSamples = Math.min(Math.round(job.endFade * rate), limitSamples);
     }
-    const out = writer;
+    const out = sink;
+    const last = i === n - 1;
     const fadeIn = tail ? tail[0].length : 0;
-    const fadeOut = i < n - 1 ? (fades[i] ?? 0) : 0;
+    // Hold back the crossfade overlap, or for the last track the ending that fades out.
+    const fadeOut = !last ? (fades[i] ?? 0) : !Number.isFinite(limitSamples) ? endFadeSamples : 0;
 
     // Hold back the last `fadeOut` samples so they can be mixed into the next track.
     const held: Planes[] = [];
@@ -449,7 +541,12 @@ async function stitchEncode(job: StitchJob) {
     };
 
     take(head);
-    for await (const pcm of source) take(pcm);
+    if (!sink.full) {
+      for await (const pcm of source) {
+        take(pcm);
+        if (sink.full) break; // reached the requested length: stop decoding
+      }
+    } else await source.return(undefined);
 
     if (tail && pos < fadeIn) {
       // This track ended inside the crossfade: let the rest of the previous one fade out.
@@ -477,8 +574,16 @@ async function stitchEncode(job: StitchJob) {
   }
 
   if (!writer) throw new Error("None of these files contain audio.");
-  if (tail) writer.write(tail);
-  done({ blob: writer.finish(), duration: writer.samples / rate }, streamedAll ? "stream" : "decode");
+  if (tail && !sink.full) {
+    // The real ending: fade it out if asked (the limit path fades inside the sink).
+    if (endFadeSamples && !Number.isFinite(limitSamples)) {
+      const len = tail[0].length;
+      for (const p of tail) for (let j = 0; j < len; j++) p[j] *= Math.cos((j / len) * (Math.PI / 2));
+    }
+    sink.write(tail);
+  }
+  const w = writer as Mp3Writer;
+  done({ blob: w.finish(), duration: w.samples / rate }, streamedAll ? "stream" : "decode");
 }
 
 function done(result: { blob: Blob; duration: number }, method: Method) {

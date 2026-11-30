@@ -13,7 +13,7 @@ export function Hero({ onPick }: { onPick: (tool: Tool) => void }) {
           Pull the sound out. Stitch it together.
         </h1>
         <p className="mt-6 max-w-xl text-base leading-7 text-neutral-400 lg:text-lg lg:leading-8">
-          Turn MP4 and MOV videos into MP3s, or join a stack of MP3s into one file with gaps or crossfades. Everything is
+          Turn MP4 and MOV videos into MP3s, join a stack of MP3s into one file with gaps or crossfades, or loop a track for as long as you need. Everything is
           processed on your device. Nothing gets uploaded.
         </p>
         <div className="mt-9 flex flex-wrap gap-3">

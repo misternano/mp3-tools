@@ -16,6 +16,9 @@ export function Header({ onPick }: { onPick: (tool: Tool) => void }) {
         <a className={link} href="#studio" onClick={() => onPick("stitch")}>
           Stitch
         </a>
+        <a className={link} href="#studio" onClick={() => onPick("loop")}>
+          Loop
+        </a>
       </nav>
     </header>
   );

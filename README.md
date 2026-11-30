@@ -5,6 +5,8 @@ Two small audio tools that run entirely in the browser:
 - **MP4/MOV → MP3**: pull the audio track out of one or more videos (MP4, MOV, M4A, WebM, …). Rename the output, or
   use **Save as…** (Chrome/Edge) to pick a folder.
 - **Stitch MP3s**: join tracks in any order, back to back, with a silence gap, or with an equal-power crossfade.
+- **Loop**: repeat one track N times or fill a set duration, crossfading the end back into the start, with an
+  optional fade-out ending.
 
 Nothing is uploaded, and file length isn't a practical limit:
 
@@ -17,6 +19,8 @@ Nothing is uploaded, and file length isn't a practical limit:
   to the encoder in slices.
 - **Lossless join:** MP3s with the same sample rate and channel count are joined frame by frame without re-encoding
   (silent frames for gaps, plus a Xing/Info frame so players show the right duration). Crossfades re-encode.
+- **Gapless:** encoder priming and padding are trimmed (LAME/Lavc tag for MP3, edit list for MP4/M4A), so loops
+  and crossfaded joins have no little gaps at the seams.
 - **Quality presets:** Lowest (64 kbps mono), Recommended (192 kbps stereo), Highest (320 kbps stereo).
 - **Clean output:** no ID3 tags, no title, generic file names, and LAME's encoder signature in each frame's ancillary
   bits is zeroed (see `quietLameAncillary` in `vite.config.ts`). Lossless joins copy frames untouched, so the original

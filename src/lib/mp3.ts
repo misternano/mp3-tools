@@ -86,6 +86,32 @@ export interface Mp3Info {
   samplesPerFrame: number;
   /** Header bytes of the first audio frame, used as a template for frames we write. */
   template: Uint8Array;
+  /**
+   * Gapless info from the LAME/Lavc tag, when present: samples of encoder delay
+   * at the start, padding at the end, and the total frame count.
+   */
+  gapless?: { delay: number; padding: number; frames?: number };
+}
+
+/** Read encoder delay/padding from a Xing/Info frame's LAME extension. */
+function readGapless(b: Uint8Array, at: number, h: FrameHeader): Mp3Info["gapless"] {
+  const x = at + h.xingOffset;
+  if (x + 8 > b.length) return undefined;
+  const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const flags = view.getUint32(x + 4);
+  let o = x + 8;
+  let frames: number | undefined;
+  if (flags & 1) {
+    frames = view.getUint32(o);
+    o += 4;
+  }
+  if (flags & 2) o += 4;
+  if (flags & 4) o += 100;
+  if (flags & 8) o += 4;
+  // LAME extension: 9-byte encoder name, …, then 12-bit delay and 12-bit padding at +21.
+  if (o + 24 > b.length || !/^[A-Za-z]{4}/.test(String.fromCharCode(...b.subarray(o, o + 4)))) return undefined;
+  const d = o + 21;
+  return { delay: (b[d] << 4) | (b[d + 1] >> 4), padding: ((b[d + 1] & 0x0f) << 8) | b[d + 2], frames };
 }
 
 async function read(file: Blob, start: number, end: number): Promise<Uint8Array> {
@@ -128,6 +154,7 @@ export async function analyzeMp3(file: Blob): Promise<Mp3Info | null> {
 
     const summary = isSummaryFrame(window, i, h);
     return {
+      gapless: summary ? readGapless(window, i, h) : undefined,
       audioStart: start + i + (summary ? h.length : 0),
       audioEnd: end,
       sampleRate: h.sampleRate,

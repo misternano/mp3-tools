@@ -31,12 +31,15 @@ export function runJob(job: Job, onProgress: (stage: Stage, value: number | null
   const worker = new Worker(new URL("./pipeline.worker.ts", import.meta.url), { type: "module" });
   const files = job.kind === "convert" ? [job.file] : job.files;
   const decoded = new Map<number, { buffer: AudioBuffer; pos: number }>();
+  // Loops ask for the same file over and over: keep the last decode around.
+  let lastDecode: { file: File; rate: number; buffer: AudioBuffer } | null = null;
   const send = (msg: ToWorker, transfer: Transferable[] = []) => worker.postMessage(msg, transfer);
   let settle: { resolve: (r: JobResult) => void; reject: (e: Error) => void } | null = null;
 
   const finish = () => {
     worker.terminate();
     decoded.clear();
+    lastDecode = null;
   };
 
   const promise = new Promise<JobResult>((resolve, reject) => {
@@ -53,7 +56,12 @@ export function runJob(job: Job, onProgress: (stage: Stage, value: number | null
           break;
         case "decode":
           try {
-            const buffer = await decodeFile(files[msg.file], msg.sampleRate);
+            const file = files[msg.file];
+            const buffer =
+              lastDecode && lastDecode.file === file && lastDecode.rate === msg.sampleRate
+                ? lastDecode.buffer
+                : await decodeFile(file, msg.sampleRate);
+            lastDecode = { file, rate: msg.sampleRate, buffer };
             decoded.set(msg.req, { buffer, pos: 0 });
             send({ type: "decoded", req: msg.req, length: buffer.length });
           } catch (err) {

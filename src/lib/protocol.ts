@@ -25,6 +25,10 @@ export interface StitchJob {
   output: { kind: "encode"; bitrate: number; channels: 1 | 2 } | { kind: "original" };
   transition: Transition;
   tags: Tags;
+  /** Stop at exactly this many seconds (the loop tool's "fill a duration"). */
+  limit?: number;
+  /** Fade the ending out over this many seconds (before `limit`, or at the real end). */
+  endFade?: number;
 }
 
 export type Job = ConvertJob | StitchJob;

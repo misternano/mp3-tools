@@ -1,21 +1,24 @@
 import { useEffect, useState } from "react";
-import { FileVideo, Layers } from "lucide-react";
+import { FileVideo, Layers, Repeat } from "lucide-react";
 import { Header } from "./components/Header";
 import { Hero } from "./components/Hero";
 import { Footer } from "./components/Footer";
 import { useReveal } from "./components/Reveal";
 import { Converter } from "./tools/Converter";
 import { Stitcher } from "./tools/Stitcher";
+import { Looper } from "./tools/Looper";
 
-export type Tool = "convert" | "stitch";
+export type Tool = "convert" | "stitch" | "loop";
 
 const TOOLS = [
   { id: "convert", label: "MP4/MOV → MP3", icon: FileVideo, heading: "Convert video to audio." },
   { id: "stitch", label: "Stitch MP3s", icon: Layers, heading: "Join tracks into one." },
+  { id: "loop", label: "Loop", icon: Repeat, heading: "Loop a track." },
 ] as const;
 
 function initialTool(): Tool {
-  return new URLSearchParams(location.search).get("tool") === "stitch" ? "stitch" : "convert";
+  const tool = new URLSearchParams(location.search).get("tool");
+  return tool === "stitch" || tool === "loop" ? tool : "convert";
 }
 
 export default function App() {
@@ -72,6 +75,9 @@ export default function App() {
             </div>
             <div role="tabpanel" hidden={tool !== "stitch"}>
               <Stitcher />
+            </div>
+            <div role="tabpanel" hidden={tool !== "loop"}>
+              <Looper />
             </div>
           </div>
         </section>
