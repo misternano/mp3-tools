@@ -4,7 +4,7 @@ import { Upload } from "lucide-react";
 interface Props {
   accept: string;
   title: ReactNode;
-  hint: ReactNode;
+  hint?: ReactNode;
   onFiles: (files: File[]) => void;
   compact?: boolean;
   disabled?: boolean;
@@ -62,7 +62,7 @@ export function Dropzone({ accept, title, hint, onFiles, compact = false, disabl
         </span>
         <div>
           <p className="text-sm font-semibold text-neutral-900">{title}</p>
-          <p className="mt-1 text-xs text-stone-500">{hint}</p>
+          {hint && <p className="mt-1 text-xs text-stone-500">{hint}</p>}
         </div>
       </div>
       <input

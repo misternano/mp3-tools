@@ -153,8 +153,7 @@ export function Converter() {
         <Dropzone
           accept={ACCEPT}
           compact={items.length > 0}
-          title={items.length ? "Add more videos" : "Drop MP4 or MOV files here, or click to browse"}
-          hint="MP4, MOV, M4A, WebM and most other formats your browser can play. Any length. Rename files before or after converting."
+          title={items.length ? "Add more videos" : "Drop MP4 or MOV files, or click to browse"}
           onFiles={add}
         />
 
@@ -185,11 +184,10 @@ export function Converter() {
       </div>
 
       <Panel className="p-5 lg:sticky lg:top-5">
-        <p className="mb-1 text-lg font-semibold text-neutral-900">Output</p>
-        <p className="mb-5 text-sm text-stone-500">Applies to files you convert next.</p>
+        <p className="mb-5 text-lg font-semibold text-neutral-900">Output</p>
         <div className="grid gap-5">
           <QualityPicker value={quality} onChange={(v: QualityChoice) => setQuality(v as QualityId)} disabled={running} />
-          <Toggle label="Clean output" checked={clean} onChange={setClean} disabled={running} description={CLEAN_HELP} />
+          <Toggle label="Clean output" checked={clean} onChange={setClean} disabled={running} title={CLEAN_HELP} />
         </div>
 
         <div className="mt-6 grid gap-2.5">
@@ -209,10 +207,6 @@ export function Converter() {
             </Button>
           )}
         </div>
-
-        <p className="mt-6 border-t border-stone-200 pt-4 text-xs text-stone-500">
-          Everything runs on your device. Files are never uploaded.
-        </p>
       </Panel>
     </div>
   );
@@ -269,10 +263,10 @@ function ConvertRow({ item, name, busy, onRename, onRemove }: RowProps) {
               {item.file.name}
             </p>
           ) : (
-            <label className="group/name flex min-w-0 items-center rounded-md border border-transparent -ml-1.5 pl-1.5 transition-colors hover:border-stone-300 focus-within:border-ember-deep focus-within:ring-3 focus-within:ring-ember/15">
+            <label className="group/name flex w-fit max-w-full min-w-0 items-center rounded-md border border-transparent -ml-1.5 pl-1.5 transition-colors hover:border-stone-300 focus-within:border-ember-deep focus-within:ring-3 focus-within:ring-ember/15">
               <span className="sr-only">Output file name for {item.file.name}</span>
               <input
-                className="h-7 min-w-0 flex-1 bg-transparent text-sm font-medium text-neutral-900 outline-none"
+                className="field-sizing-content h-7 min-w-8 max-w-full bg-transparent text-sm font-medium text-neutral-900 outline-none"
                 value={item.name ?? baseName(name)}
                 onChange={(e) => onRename(e.currentTarget.value)}
                 onBlur={(e) => !e.currentTarget.value.trim() && onRename(undefined)}

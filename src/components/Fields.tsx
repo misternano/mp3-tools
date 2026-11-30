@@ -11,42 +11,33 @@ interface QualityProps {
   value: QualityChoice;
   onChange: (value: QualityChoice) => void;
   disabled?: boolean;
-  /** Offer "Original" (stitcher only). A string explains why it can't be used right now. */
+  /** Offer "Original" (stitcher only). A string is why it can't be used right now. */
   original?: true | string;
 }
 
-const ORIGINAL_DETAIL =
-  "Joins the MP3s exactly as they are: fast, with no quality loss. Each join can have a tiny (~50 ms) pause.";
-
 export function QualityPicker({ value, onChange, disabled, original }: QualityProps) {
   const unavailable = typeof original === "string" ? original : null;
-  const effective: QualityChoice = value === "original" && unavailable ? "recommended" : value;
-  const detail = effective === "original" ? ORIGINAL_DETAIL : QUALITIES[effective].detail;
+  const shown: QualityChoice = value === "original" && unavailable ? "recommended" : value;
+  const option = (id: QualityId) => `${QUALITIES[id].label} · ${QUALITIES[id].bitrate} kbps${QUALITIES[id].channels === 1 ? " mono" : ""}`;
 
   return (
     <label className={labelClass}>
-      Sound quality
+      Quality
       <select
         className={inputClass}
-        value={value}
+        value={shown}
         disabled={disabled}
         onChange={(e) => onChange(e.currentTarget.value as QualityChoice)}
       >
-        {original !== undefined && <option value="original">Original (no re-encoding)</option>}
-        <option value="high">Highest</option>
-        <option value="recommended">Recommended</option>
-        <option value="low">Lowest</option>
-      </select>
-      <span className="mt-2 block text-xs leading-5 tracking-normal text-stone-500 normal-case">
-        {value === "original" && unavailable ? (
-          <>
-            <span className="font-medium text-ember-deep">Original isn't available:</span> {unavailable} Using
-            Recommended instead.
-          </>
-        ) : (
-          detail
+        {original !== undefined && (
+          <option value="original" disabled={!!unavailable} title={unavailable ?? undefined}>
+            Original · no re-encode
+          </option>
         )}
-      </span>
+        <option value="high">{option("high")}</option>
+        <option value="recommended">{option("recommended")}</option>
+        <option value="low">{option("low")}</option>
+      </select>
     </label>
   );
 }
@@ -56,20 +47,18 @@ interface ToggleProps {
   onChange: (checked: boolean) => void;
   disabled?: boolean;
   label: string;
-  description: React.ReactNode;
+  /** Shown on hover only. */
+  title?: string;
 }
 
-export function Toggle({ checked, onChange, disabled, label, description }: ToggleProps) {
+export function Toggle({ checked, onChange, disabled, label, title }: ToggleProps) {
   const id = useId();
   return (
-    <div className="flex items-start justify-between gap-4">
-      <div>
-        <label htmlFor={id} className="cursor-pointer text-sm font-medium text-neutral-900">
-          {label}
-        </label>
-        <p className="mt-1 text-xs leading-5 text-stone-500">{description}</p>
-      </div>
-      <span className="relative mt-0.5 inline-flex shrink-0">
+    <div className="flex items-center justify-between gap-4" title={title}>
+      <label htmlFor={id} className="cursor-pointer text-sm font-medium text-neutral-900">
+        {label}
+      </label>
+      <span className="relative inline-flex shrink-0">
         <input
           id={id}
           type="checkbox"
@@ -89,5 +78,4 @@ export function Toggle({ checked, onChange, disabled, label, description }: Togg
   );
 }
 
-export const CLEAN_HELP =
-  "Writes no tags, title or encoder info into the file, and saves it under a generic name, so nothing in it points back to the original.";
+export const CLEAN_HELP = "No tags, title or encoder info, and a generic file name.";

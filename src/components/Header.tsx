@@ -16,14 +16,7 @@ export function Header({ onPick }: { onPick: (tool: Tool) => void }) {
         <a className={link} href="#studio" onClick={() => onPick("stitch")}>
           Stitch
         </a>
-        <a className={link} href="#how">
-          How it works
-        </a>
       </nav>
-      <span className="flex h-9 items-center gap-2 justify-self-end rounded-lg border border-white/10 bg-white/5 px-3 text-xs text-neutral-400">
-        <span className="size-2 animate-pulse rounded-full bg-ember motion-reduce:animate-none" />
-        On-device
-      </span>
     </header>
   );
 }

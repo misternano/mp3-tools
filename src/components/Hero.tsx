@@ -1,5 +1,4 @@
 import { ArrowRight, FileVideo, Layers, Music } from "lucide-react";
-import { Eyebrow } from "./Eyebrow";
 import type { Tool } from "../App";
 
 const BARS = [0.45, 0.7, 0.95, 0.6, 0.85, 0.4, 0.75, 1, 0.55, 0.8, 0.5, 0.9, 0.65, 0.35, 0.7, 0.95, 0.6, 0.45];
@@ -8,15 +7,10 @@ export function Hero({ onPick }: { onPick: (tool: Tool) => void }) {
   return (
     <section className="mx-auto grid w-full max-w-7xl grid-cols-1 items-center gap-12 px-5 py-16 md:px-12 md:py-20 lg:min-h-156 lg:grid-cols-[1.08fr_.92fr] lg:gap-20 lg:py-16">
       <div data-reveal>
-        <Eyebrow rule>Audio, in your browser</Eyebrow>
         <h1 className="max-w-180 text-5xl leading-none font-bold tracking-tighter sm:text-6xl lg:text-7xl">
           Pull the sound out. Stitch it together.
         </h1>
-        <p className="mt-6 max-w-xl text-base leading-7 text-neutral-400 lg:text-lg lg:leading-8">
-          Turn MP4 and MOV videos into MP3s, or join a stack of MP3s into one file with gaps or crossfades. Everything is
-          processed on your device. Nothing gets uploaded.
-        </p>
-        <div className="mt-9 flex flex-wrap gap-3">
+        <div className="mt-10 flex flex-wrap gap-3">
           <a
             href="#studio"
             onClick={() => onPick("convert")}
